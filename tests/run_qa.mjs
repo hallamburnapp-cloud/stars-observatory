@@ -107,19 +107,25 @@ page.on('console', m => { if (m.type() === 'error') pageErrors.push(m.text()); }
 const foreignHosts = new Set();
 page.on('request', r => { const h = new URL(r.url()).host; if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(h) && !r.url().startsWith('data:') && !r.url().startsWith('blob:')) foreignHosts.add(h); });
 
+// waitForFunction(fn, arg, options): the options come third. Until 30 November 2026 these waits passed
+// them second, as the page function's argument, so each fell back to Playwright's 30 s default; a slow
+// runner then took longer than that to reload the app and failed the gate although the site was fine.
 async function loadApp(url) {
+  const t0 = Date.now();
   await page.goto(url, { timeout: 120000, waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => {
     const l = document.querySelector('#loader');
     return l && getComputedStyle(l).display === 'none';
-  }, { timeout: 180000 });
+  }, null, { timeout: 180000 });
+  return ((Date.now() - t0) / 1000).toFixed(1);
 }
-await loadApp(`http://127.0.0.1:${PORT}/`);
-await page.waitForFunction(() => window.__QA && __QA.eligible().length > 0, { timeout: 60000 });
+const firstLoad = await loadApp(`http://127.0.0.1:${PORT}/`);
+await page.waitForFunction(() => window.__QA && __QA.eligible().length > 0, null, { timeout: 60000 });
 
 // ---------- 0. packed catalog is lossless ----------
 // The app loads sats.pack.json (compact transport copy); it must decode to
 // exactly the records of the canonical, archived sats.json.
+console.log(`  app loaded in ${firstLoad} s`);
 console.log('[0] Packed catalog');
 const pk = await page.evaluate(async () => {
   const canon = await (await fetch('./data/sats.json', { cache: 'no-store' })).json();
@@ -442,8 +448,8 @@ await groundTruth(page, { n: QUICK ? 6 : 12, cam: [40, 60, 160], label: 'desktop
   const phone = await ctx.newPage();
   phone.on('pageerror', e => pageErrors.push(String(e)));
   await phone.goto(`http://127.0.0.1:${PORT}/`, { timeout: 120000, waitUntil: 'domcontentloaded' });
-  await phone.waitForFunction(() => { const l = document.querySelector('#loader'); return l && getComputedStyle(l).display === 'none'; }, { timeout: 180000 });
-  await phone.waitForFunction(() => window.__QA && __QA.eligible().length > 0, { timeout: 60000 });
+  await phone.waitForFunction(() => { const l = document.querySelector('#loader'); return l && getComputedStyle(l).display === 'none'; }, null, { timeout: 180000 });
+  await phone.waitForFunction(() => window.__QA && __QA.eligible().length > 0, null, { timeout: 60000 });
   await groundTruth(phone, { touch: true, n: QUICK ? 6 : 12, label: 'phone (touch): ' });
   // A tap on the globe just outside a button must stay on the globe: mobile
   // touch adjustment otherwise retargets it to the button (a dot next to
@@ -553,8 +559,8 @@ console.log('[5] Permalinks');
 const alive = await page.evaluate(() => __QA.eligible().map(i => __QA.norad(i)));
 for (let k = 0; k < 3; k++) {
   const norad = alive[Math.floor(Math.random() * alive.length)];
-  await loadApp(`http://127.0.0.1:${PORT}/?sat=${norad}`);
-  await page.waitForFunction(() => document.querySelector('#detail')?.classList.contains('show'), { timeout: 30000 }).catch(() => {});
+  console.log(`  ?sat=${norad}: app loaded in ${await loadApp(`http://127.0.0.1:${PORT}/?sat=${norad}`)} s`);
+  await page.waitForFunction(() => document.querySelector('#detail')?.classList.contains('show'), null, { timeout: 30000 }).catch(() => {});
   const shown = await page.$eval('#detail', el => el.classList.contains('show')).catch(() => false);
   const hasNorad = shown && (await page.textContent('#dRows')).includes(norad);
   check(shown && hasNorad, `?sat=${norad} permalink selects the object and shows its card`);
