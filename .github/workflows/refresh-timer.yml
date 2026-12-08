@@ -1,0 +1,144 @@
+name: Refresh timer
+
+# Starts the scheduler's check at 06:00 UTC without relying on GitHub's
+# schedule. Between 10 November and 7 December 2026 GitHub delivered 80 of the
+# scheduler's 672 hourly checks, about three a day at irregular times, once 26
+# hours apart, so on many mornings no check arrived in time to start the
+# refresh at 06:00. GitHub reliably starts a run that a workflow requests, so
+# this workflow is a chain: each run waits two hours, does its work and
+# requests the next run.
+#
+# The two hours are a wait timer on the "refresh-timer" environment (Settings >
+# Environments > refresh-timer > Wait timer: 120 minutes). While a run waits on
+# it, no machine is in use and no Actions minutes are counted. A run that has
+# not waited at least 30 minutes, because the timer is missing, stops the chain
+# with an error instead of requesting the next run at once.
+#
+# After its wait, a run starts the scheduler's check (refresh-scheduler.yml):
+#   - before 06:00 UTC, if 06:00 comes before the chain's next run: the check
+#     waits until 06:00 and starts the day's refresh then;
+#   - from 06:00 UTC, while main has no "Ledger update: <today>" commit: the
+#     check starts a fetch run if one is due under its usual rules (none while
+#     one is under way, two hours between fetch runs, at most six a day).
+# Then it requests the chain's next run, unless a newer run of this workflow is
+# already waiting, which then continues the chain instead.
+#
+# The schedule below starts the chain again if it has stopped; a scheduled run
+# that arrives while the chain is running becomes the chain's next run. Runs
+# this chain requests, and the checks it starts, are attributed to
+# github-actions[bot], which gets no failure email: a refresh that fails after
+# such a check reaches the owner through the alert issue that @-mentions them.
+
+on:
+  schedule:
+    - cron: "47 * * * *"
+  workflow_dispatch:
+    inputs:
+      requested_at:
+        description: "Leave empty. Set by the previous run of the chain: when it requested this run (UTC)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: refresh-timer
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    name: Start the check if due, then the next run
+    runs-on: ubuntu-latest
+    environment: refresh-timer
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Start the scheduler's check if due, then the chain's next run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          REQUESTED_AT: ${{ github.event_name == 'workflow_dispatch' && inputs.requested_at || '' }}
+          MIN_WAIT: 30
+        run: |
+          set -euo pipefail
+          api() { for i in 1 2 3; do gh api "$@" && return 0; sleep $((15 * i)); done; return 1; }
+          # Requests a run of a workflow on main: five tries over about three minutes.
+          request() {
+            local wf=$1 i; shift
+            for i in 1 2 3 4 5; do
+              gh workflow run "$wf" --repo "$REPO" --ref main "$@" && return 0
+              if [ "$i" -lt 5 ]; then sleep $((20 * i)); fi
+            done
+            return 1
+          }
+
+          # A run that has not waited means the environment has no wait timer: stop
+          # rather than request the next run at once.
+          NOW=$(date -u +%s)
+          SINCE=$REQUESTED_AT
+          if [ -z "$SINCE" ]; then SINCE=$(api "repos/$REPO/actions/runs/$RUN_ID" --jq .created_at) || SINCE=""; fi
+          if [ -z "$SINCE" ] || ! T=$(date -u -d "$SINCE" +%s 2>/dev/null); then
+            echo "::error::Could not tell when this run was requested (\"$SINCE\"), so it cannot tell whether it waited. The chain stops here; its schedule or a manual run starts it again."
+            exit 1
+          fi
+          WAITED=$(( (NOW - T) / 60 ))
+          if [ "$WAITED" -lt "$MIN_WAIT" ]; then
+            echo "::error::This run began $WAITED minutes after it was requested, so the refresh-timer environment has no wait timer and the chain would run without a pause. It stops here. To fix it: Settings > Environments > refresh-timer > tick Wait timer, enter 120 minutes, Save protection rules; then run this workflow once by hand."
+            exit 1
+          fi
+          echo "This run began $WAITED minutes after it was requested ($SINCE)."
+
+          TODAY=$(date -u +%F)
+          SIX=$(date -u -d "$TODAY 06:00" +%s)
+          WHY=""
+          if [ "$NOW" -lt "$SIX" ]; then
+            LEFT=$(( (SIX - NOW) / 60 ))
+            # The check waits for 06:00 only from 00:30 (330 minutes before).
+            if [ "$LEFT" -le $((WAITED + 10)) ] && [ "$LEFT" -le 330 ]; then
+              WHY="06:00 UTC is $LEFT minutes away, before this chain's next run, so the check waits for it"
+            else
+              echo "06:00 UTC is $LEFT minutes away; a later run of this chain will start the check."
+            fi
+          elif MESSAGES=$(api "repos/$REPO/commits?sha=main&since=${TODAY}T00:00:00Z&per_page=100" --jq '.[].commit.message'); then
+            if grep -qx "Ledger update: $TODAY" <<<"$MESSAGES"; then
+              echo "Today's data has been fetched: main has \"Ledger update: $TODAY\"."
+            else
+              WHY="main has no \"Ledger update: $TODAY\" commit yet"
+            fi
+          else
+            WHY="main's commits could not be read, so the check decides"
+          fi
+
+          STATUS=0
+          if [ -n "$WHY" ]; then
+            if request refresh-scheduler.yml -f dry_run=false; then
+              echo "Started the scheduler's check: $WHY."
+            else
+              echo "::error::Could not start the scheduler's check ($WHY). The chain's next run tries again."
+              STATUS=1
+            fi
+          fi
+
+          # Two chains become one: a run leaves the chain to a newer run that is
+          # already queued or waiting.
+          CREATED=$(api "repos/$REPO/actions/runs/$RUN_ID" --jq .created_at) || CREATED=""
+          NEWER=0
+          if [ -n "$CREATED" ]; then
+            NEWER=$(api "repos/$REPO/actions/workflows/refresh-timer.yml/runs?per_page=30" \
+              --jq "[.workflow_runs[] | select(.id != $RUN_ID and .status != \"completed\" and .created_at > \"$CREATED\")] | length") || NEWER=0
+          fi
+          if [ "$NEWER" -gt 0 ]; then
+            echo "A newer run of this workflow is queued or waiting; it continues the chain."
+            exit "$STATUS"
+          fi
+          if request refresh-timer.yml -f requested_at="$(date -u +%FT%TZ)"; then
+            echo "Requested the chain's next run, which waits two hours on the refresh-timer environment."
+          else
+            echo "::error::Could not request the chain's next run. The chain stops here; its schedule or a manual run starts it again."
+            exit 1
+          fi
+          exit "$STATUS"

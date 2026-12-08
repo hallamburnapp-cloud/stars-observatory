@@ -7,13 +7,19 @@ name: Daily refresh scheduler
 # always deliver every hourly check either: on 13 October 2026 it ran them only
 # about every six hours. So a check that arrives between 00:30 and 06:00 UTC
 # waits until 06:00 and starts the refresh then; if none arrives in that window,
-# the first check after 06:00 starts it.
+# the first check after 06:00 starts it. Between 10 November and 7 December 2026
+# GitHub delivered only 80 of the 672 hourly checks, once 26 hours apart, so
+# refresh-timer.yml, a chain of runs that does not depend on GitHub's schedule,
+# also starts this check: shortly before 06:00, and every two hours after that
+# until the day's data is in.
 #
 # A check starts refresh.yml in fetch mode when all of these hold:
 #   - it is 06:00 UTC or later (a check from 00:30 waits until then);
 #   - main has no "Ledger update: <today>" commit (a fetch run commits it right
 #     after a successful download, so its presence means today's data is in);
 #   - no fetch run is queued or under way;
+#   - no fetch run started in the last two hours (CelesTrak allows one download
+#     of the same data per IP address per update, about every two hours);
 #   - fewer than six fetch runs have started today.
 # A run that fails before its ledger commit (a failed download, or a failure
 # while setting up the QA browser) is retried: the retry job below starts a
@@ -24,9 +30,11 @@ name: Daily refresh scheduler
 # The check then waits for the run it started (the "follow" job, which has its
 # own six-hour limit) and fails if that run fails. Runs this workflow starts are
 # attributed to github-actions[bot], which gets no failure email; this
-# workflow's own runs are attributed to its owner, so a failed refresh now
+# workflow's scheduled runs are attributed to its owner, so a failed refresh
 # reaches the owner as a failed run of this workflow, as well as through the
-# issue the refresh run opens.
+# issue the refresh run opens. Checks that refresh-timer.yml or the retry job
+# start are attributed to github-actions[bot] too, so for those the issue, which
+# @-mentions the owner, is the only notice.
 #
 # Alert test: run this workflow by hand with "Only report" unticked and
 # "Alert test" ticked. It starts a refresh run that fails at its first step,
@@ -146,6 +154,15 @@ jobs:
           if [ "$ACTIVE" -gt 0 ]; then echo "A fetch run is queued or under way."; exit 0; fi
           if [ "$STARTED" -ge "$MAX_RUNS" ]; then
             echo "::warning::$STARTED fetch runs started today and none fetched the data; no more attempts until tomorrow."; exit 0
+          fi
+          # CelesTrak allows one download of the same data per IP address per update,
+          # about every two hours, so fetch runs start at least two hours apart.
+          LAST=$(jq -r 'map(.run_started_at // .created_at) | max // empty' <<<"$RUNS")
+          if [ -n "$LAST" ]; then
+            NEXT=$(( $(date -u -d "$LAST" +%s) + 7200 ))
+            if [ "$(date -u +%s)" -lt "$NEXT" ]; then
+              echo "The last fetch run started at ${LAST:11:5} UTC, less than two hours ago; the next may start from $(date -u -d "@$NEXT" +%H:%M) UTC."; exit 0
+            fi
           fi
           if [ "$DRY_RUN" = "true" ]; then
             echo "Dry run: would start fetch run $((STARTED + 1)) of at most $MAX_RUNS for $TODAY."; exit 0
