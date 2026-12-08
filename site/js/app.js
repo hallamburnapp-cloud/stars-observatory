@@ -16,32 +16,41 @@ const RE_SCENE = EARTH_R * SCALE;
 const SUPPORT_URL = 'https://ko-fi.com/hallamburnapp';
 
 // ---- palettes ----
+// Overlay palettes. Chosen with a palette validator (OKLab ΔE, with protanopia and
+// deuteranopia simulated after Machado et al. 2009) for separation on the dark globe,
+// where any two colours can sit side by side. Object types: every pair ΔE ≥ 22 for
+// normal vision and ≥ 19 for colour-blind vision.
 const COL_TYPE = {
-  'PAY': 0x4fd1e0,   // cyan
-  'R/B': 0xffb454,   // amber
-  'DEB': 0xff6b6b,   // red
+  'PAY': 0xeece83,   // gold
+  'R/B': 0x86b6f6,   // ice
+  'DEB': 0xe2665a,   // coral
   'UNK': 0x8a9bb5
 };
 // Article-VI top states (owner codes) + other
+// Attributed States: every pair, 'Other States' included, ΔE ≥ 13 for normal vision and
+// ≥ 7 for colour-blind vision (the previous palette: 5.4 and 3.6).
 const STATE_COLORS = {
-  'US':   0x4fd1e0,
-  'CIS':  0xff6b6b,
-  'PRC':  0xffb454,
-  'UK':   0x55d18b,
-  'JPN':  0xc792ea,
-  'FR':   0x82aaff,
-  'IND':  0xf78c6c,
-  'ESA':  0xffcb6b,
+  'US':   0xeece83,
+  'CIS':  0xe2665a,
+  'PRC':  0x77a6f6,
+  'UK':   0x11b990,
+  'JPN':  0xb079c9,
+  'FR':   0x82e4be,
+  'IND':  0xd1a329,
+  'ESA':  0xf9adf3,
   'OTHER':0x5d6b83
 };
-const REG_COLORS = { reg: 0x55d18b, unreg: 0xff6b6b, na: 0x44506a };
+// Registration: ΔE ≥ 26 for normal vision and ≥ 17 for colour-blind vision (green and red: 5.8).
+const REG_COLORS = { reg: 0x86b6f6, unreg: 0xe2665a, na: 0x44506a };
+// Constellations: ΔE ≥ 13 for normal vision and ≥ 7 for colour-blind vision, 'not in a
+// constellation' included (the previous palette: 10.6 and 4.0).
 const CONST_COLORS = {
-  'Starlink': 0x4fd1e0,
-  'OneWeb':   0xffb454,
-  'Qianfan':  0xff6b6b,
-  'Guowang':  0xc792ea,
-  'Kuiper':   0x55d18b,
-  'other':    0x82aaff,
+  'Starlink': 0xeece83,
+  'OneWeb':   0x77a6f6,
+  'Qianfan':  0xe2665a,
+  'Guowang':  0xb079c9,
+  'Kuiper':   0x11b990,
+  'other':    0xf9adf3,
   'none':     0x3a4560
 };
 
@@ -352,8 +361,8 @@ function initThree() {
   const [vw0, vh0] = viewSize();
   renderer.setSize(vw0, vh0);
   renderer.setClearColor(0x05070d, 1);
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.15;
+  renderer.toneMapping = THREE.AgXToneMapping;
+  renderer.toneMappingExposure = 1.35;
 
   scene = new THREE.Scene();
 
@@ -445,10 +454,13 @@ function initThree() {
     vertexShader: `varying vec3 vN; varying vec3 vWN; void main(){ vN = normalize(normalMatrix * normal); vWN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0);} `,
     fragmentShader: `varying vec3 vN; varying vec3 vWN; uniform vec3 uSun;
       void main(){
-        float i = pow(0.72 - dot(vN, vec3(0.0,0.0,1.0)), 2.4);
-        float day = smoothstep(-0.35, 0.35, dot(normalize(vWN), normalize(uSun)));
-        vec3 col = mix(vec3(0.10, 0.20, 0.40), vec3(0.31, 0.63, 0.90), day);
-        gl_FragColor = vec4(col, 1.0) * i * (0.42 + 0.62 * day);
+        float i = pow(max(0.74 - dot(vN, vec3(0.0,0.0,1.0)), 0.0), 3.2) * 1.9;
+        float sd = dot(normalize(vWN), normalize(uSun));
+        float day = smoothstep(-0.30, 0.30, sd);
+        float dusk = 1.0 - smoothstep(0.0, 0.32, abs(sd));
+        vec3 col = mix(vec3(0.05, 0.09, 0.18), vec3(0.36, 0.64, 1.00), day);
+        col = mix(col, vec3(1.00, 0.56, 0.28), dusk * 0.55);
+        gl_FragColor = vec4(col, 1.0) * i * (0.30 + 0.80 * day);
       }`
   });
   atmosphere = new THREE.Mesh(atmGeo, atmMat);
@@ -462,7 +474,7 @@ function initThree() {
 
   // selection marker ring
   const ringGeo = new THREE.RingGeometry(0.25, 0.32, 32);
-  const ringMat = new THREE.MeshBasicMaterial({ color: 0x4fd1e0, side: THREE.DoubleSide, transparent: true, opacity: 0.9 });
+  const ringMat = new THREE.MeshBasicMaterial({ color: 0xeece83, side: THREE.DoubleSide, transparent: true, opacity: 0.9 });
   selMarker = new THREE.Mesh(ringGeo, ringMat);
   selMarker.visible = false;
   scene.add(selMarker);
@@ -555,8 +567,8 @@ function buildPointCloud() {
       void main(){
         vColor = color;
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        gl_PointSize = size * (300.0 / -mv.z) * uPix;
-        gl_PointSize = clamp(gl_PointSize, 1.0 * uPix, 12.0 * uPix);
+        gl_PointSize = size * (165.0 / -mv.z) * uPix;
+        gl_PointSize = clamp(gl_PointSize, 1.0 * uPix, 7.0 * uPix);
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: `
@@ -566,9 +578,7 @@ function buildPointCloud() {
         // sharp at every point size and pixel ratio (no texture blur).
         vec2 p = gl_PointCoord * 2.0 - 1.0;
         float r = length(p);
-        float core = 1.0 - smoothstep(0.40, 0.60, r);
-        float halo = (1.0 - smoothstep(0.25, 1.00, r)) * 0.12;
-        float a = clamp(core + halo, 0.0, 1.0);
+        float a = (1.0 - smoothstep(0.55, 0.85, r)) * 0.62;
         if (a < 0.02) discard;
         gl_FragColor = vec4(vColor, a);
       }`,
@@ -1023,7 +1033,7 @@ function drawSelOrbit(track) {
   if (valid < 2) return;
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(p.slice(0, valid * 3), 3));
-  const m = new THREE.LineBasicMaterial({ color: 0x4fd1e0, transparent: true, opacity: 0.55 });
+  const m = new THREE.LineBasicMaterial({ color: 0xeece83, transparent: true, opacity: 0.55 });
   selOrbitLine = new THREE.Line(g, m);
   scene.add(selOrbitLine);
 }
@@ -1246,8 +1256,8 @@ function buildRegGap() {
     const hr = r * yScale, hu = u * yScale;
     const yr = H - padB - hr;
     const yu = yr - hu;
-    svg += `<rect x="${x}" y="${yr}" width="${bw}" height="${hr}" fill="#55d18b" rx="1"><title>${y}: ${r} matched UN record</title></rect>`;
-    svg += `<rect x="${x}" y="${yu}" width="${bw}" height="${hu}" fill="#ff6b6b" rx="1"><title>${y}: ${u} no matching UN record</title></rect>`;
+    svg += `<rect x="${x}" y="${yr}" width="${bw}" height="${hr}" fill="#86b6f6" rx="1"><title>${y}: ${r} matched UN record</title></rect>`;
+    svg += `<rect x="${x}" y="${yu}" width="${bw}" height="${hu}" fill="#e2665a" rx="1"><title>${y}: ${u} no matching UN record</title></rect>`;
     svg += `<text x="${x + bw/2}" y="${H-padB+9}" text-anchor="middle" font-size="7" fill="#8a9bb5" font-family="monospace">'${String(y).slice(2)}</text>`;
   });
   svg += `</svg>`;
@@ -1325,7 +1335,7 @@ const SCENARIOS = [
       { date: '10 Jun 2010', crit: true, txt: 'Catalogue update: Cosmos 2251 produced 1,267 catalogued fragments (1,212 on orbit); Iridium 33 produced 521 (498 on orbit).', prob: 'Catalogued fragments: 1,788' }
     ],
     caption: '<strong>Article IX OST.</strong> The consultation clause of Article IX applies where a State Party ‘has reason to believe’ that an activity or experiment planned by it or its nationals in outer space ‘would cause potentially harmful interference’ with activities of other States Parties. <strong>Fact pattern.</strong> Cosmos 2251 was a long-defunct satellite; Iridium 33 was operating. On the day, CelesTrak’s public SOCRATES report (15:02 UTC) predicted a 584 m close approach at 16:55:59 UTC; it was not on the report’s Top Ten list and ranked 152nd at the time of the collision. The collision occurred at 16:55:59 UTC, under two hours after that report.',
-    viz: { mode: 'names', groups: [{ prefix: 'IRIDIUM 33 DEB', color: 0x4fd1e0, label: 'Iridium 33 debris' }, { prefix: 'COSMOS 2251 DEB', color: 0xff6b6b, label: 'Cosmos 2251 debris' }] }
+    viz: { mode: 'names', groups: [{ prefix: 'IRIDIUM 33 DEB', color: 0x86b6f6, label: 'Iridium 33 debris' }, { prefix: 'COSMOS 2251 DEB', color: 0xe2665a, label: 'Cosmos 2251 debris' }] }
   },
   {
     id: 'fengyun', title: 'Fengyun-1C ASAT test', year: '2007',
@@ -1339,7 +1349,7 @@ const SCENARIOS = [
       { date: 'Ongoing', crit: true, txt: 'By mid-September 2010 the catalogue held 3,037 fragments (97% still on orbit). CSET (November 2025) reported nearly 2,500 still on orbit — almost 19% of all tracked debris, still the single largest contributor of any event.', prob: '≈2,500 fragments still on orbit (CSET, 2025)' }
     ],
     caption: '<strong>Article IX OST.</strong> The consultation clause of Article IX applies where a State Party ‘has reason to believe’ that an activity or experiment planned by it or its nationals in outer space ‘would cause potentially harmful interference’ with activities of other States Parties. <strong>Fact pattern.</strong> The intercept took place at 22:26 UTC on 11 January 2007. It was first reported publicly by <i>Aviation Week</i> on 17 January and confirmed by the US National Security Council on 18 January; China confirmed the test on 23 January. The debris was released at ~860 km, where fragments remain in orbit for many years: nearly 2,500 were still on orbit in November 2025.',
-    viz: { mode: 'names', groups: [{ prefix: 'FENGYUN 1C DEB', color: 0xffb347, label: 'Fengyun-1C debris' }] }
+    viz: { mode: 'names', groups: [{ prefix: 'FENGYUN 1C DEB', color: 0xffaa45, label: 'Fengyun-1C debris' }] }
   },
   {
     id: 'cosmos1408', title: 'Cosmos 1408 ASAT test', year: '2021',
@@ -1352,7 +1362,7 @@ const SCENARIOS = [
       { date: '7 Dec 2022', crit: false, txt: 'The UN General Assembly adopts Resolution 77/41, calling on States to commit not to conduct destructive direct-ascent ASAT missile tests, by 155 votes to 9 with 9 abstentions (Russia and China against; India abstaining).', prob: 'UNGA 77/41' }
     ],
     caption: '<strong>Article IX OST.</strong> The consultation clause of Article IX applies where a State Party ‘has reason to believe’ that an activity or experiment planned by it or its nationals in outer space ‘would cause potentially harmful interference’ with activities of other States Parties. <strong>Fact pattern.</strong> The intercept took place at about 02:50 UTC on 15 November 2021. The same day, the ISS crew sheltered in their return vehicles and the US State Department reported more than 1,500 trackable pieces. By 7 March 2022, 1,604 fragments had been catalogued. On 7 December 2022 the UN General Assembly adopted Resolution 77/41 by 155 votes to 9, with 9 abstentions.',
-    viz: { mode: 'names', groups: [{ prefix: 'COSMOS 1408 DEB', color: 0xff6b6b, label: 'Cosmos 1408 debris' }] }
+    viz: { mode: 'names', groups: [{ prefix: 'COSMOS 1408 DEB', color: 0xe2665a, label: 'Cosmos 1408 debris' }] }
   },
   {
     id: 'luch', title: 'Luch / Olymp GEO proximity ops', year: '2014–26',
@@ -1365,7 +1375,7 @@ const SCENARIOS = [
       { date: 'Oct 2025 – 30 Jan 2026', crit: true, txt: 'The original Olymp (NORAD 40258) is decommissioned and moved to a graveyard orbit above GEO in October 2025 — then on 30 January 2026 at 06:09 UTC it fragments there, observed by Swiss SSA firm s2A systems. McDowell has suggested a debris impact as a possible cause, since internal energy sources should have been vented at retirement; incomplete passivation has not been ruled out.', prob: 'Olymp fragments · suspected debris strike' }
     ],
     caption: '<strong>Article IX OST.</strong> The consultation clause of Article IX applies where a State Party ‘has reason to believe’ that an activity or experiment planned by it or its nationals in outer space ‘would cause potentially harmful interference’ with activities of other States Parties. <strong>Fact pattern.</strong> Olymp-K’s station-keeping beside Intelsat 901 and Intelsat 7, from about April 2015, was reported publicly in October 2015. Its 2017 approach to Athena-Fidus was made public by France on 7 September 2018. The retired Olymp (NORAD 40258) fragmented in its graveyard orbit on 30 January 2026.',
-    viz: { mode: 'geo', norad: 55841, noradColor: 0xff6b6b, ownerCode: 'ITSO', ownerColor: 0x4fd1e0 }
+    viz: { mode: 'geo', norad: 55841, noradColor: 0xe2665a, ownerCode: 'ITSO', ownerColor: 0x86b6f6 }
   }
 ];
 
@@ -1419,7 +1429,7 @@ function buildClockScale() {
     return Math.max(0, Math.min(100, p * 100));
   };
   const marks = [
-    { sec: 1, label: 'Orbital', val: '~1 s', color: 'var(--accent)' },
+    { sec: 1, label: 'Orbital', val: '~1 s', color: 'var(--accent-cool)' },
     { sec: 180, label: 'Machine', val: '~minutes', color: 'var(--accent-amber)' },
     { sec: 2.6e6, label: 'Diplomatic', val: 'months / undefined', color: 'var(--accent-warn)' }
   ];
@@ -1597,8 +1607,8 @@ function buildScenIsolation(viz) {
   if (viz.mode === 'pair') {
     const pair = pickIllustrativePair();
     const groups = [];
-    if (pair[0] >= 0) groups.push({ indices: new Set([pair[0]]), color: 0x4fd1e0 });
-    if (pair[1] >= 0) groups.push({ indices: new Set([pair[1]]), color: 0xff6b6b });
+    if (pair[0] >= 0) groups.push({ indices: new Set([pair[0]]), color: 0x86b6f6 });
+    if (pair[1] >= 0) groups.push({ indices: new Set([pair[1]]), color: 0xe2665a });
     return {
       groups, all: pair, cam: [9, 7, 20], orbitPair: pair.length >= 2 ? pair : null,
       note: '<strong>Illustrative.</strong> Starlink-44 (2019-029AV, NORAD 44278 — listed in today’s SATCAT as STARLINK-67) decayed in May 2020 and Aeolus (NORAD 43600) was de-orbited in July 2023, so neither is in the current catalogue. The 3D view shows a representative present-day Starlink alongside a sun-synchronous Earth-observation payload to convey the crossing geometry. For the actual 2019 objects propagated from archival element sets, press “⏱ Replay the event”.'
@@ -1701,7 +1711,7 @@ function drawScenarioOrbits() {
   scenOrbitLines.forEach(l => { scene.remove(l); l.geometry.dispose(); l.material.dispose(); });
   scenOrbitLines = [];
   if (!state.scenarioTracks || !_scenPairForOrbit) return;
-  const colors = [0x4fd1e0, 0xff6b6b]; // eo, star
+  const colors = [0x86b6f6, 0xe2665a]; // eo, star
   state.scenarioTracks.forEach((track, ti) => {
     const n = track.length / 3;
     const pts = new Float32Array(n * 3);
@@ -1946,7 +1956,7 @@ function histStart(evId) {
   if (objs.length === 2) {
     sepLine = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
-      new THREE.LineBasicMaterial({ color: 0xff6b6b, transparent: true, opacity: 0 }));
+      new THREE.LineBasicMaterial({ color: 0xe2665a, transparent: true, opacity: 0 }));
     sepLine.frustumCulled = false; sepLine.visible = false; scene.add(sepLine);
   }
   histMode = { id: evId, ev, t0, t1, keyT, objs, sepLine,
@@ -2772,14 +2782,15 @@ async function boot() {
     animate();
   } catch (err) {
     console.error(err);
-    const st = $('#loadStatus'); if (st) { st.textContent = 'Error: ' + err.message; st.style.color = '#ff6b6b'; }
+    const st = $('#loadStatus'); if (st) { st.textContent = 'Error: ' + err.message; st.style.color = '#e2665a'; }
   }
 }
 
 // After first render, give large desktop screens the 4K day texture.
 function upgradeEarthTexture() {
   const px = Math.max(window.innerWidth, window.innerHeight) * Math.min(window.devicePixelRatio || 1, 2);
-  if (IS_TOUCH || px < 1600 || renderer.capabilities.maxTextureSize < 4096) return;
+  const lowMem = navigator.deviceMemory !== undefined && navigator.deviceMemory < 4;
+  if (lowMem || (!IS_TOUCH && px < 1600) || renderer.capabilities.maxTextureSize < 4096) return;
   const conn = navigator.connection;
   if (conn && (conn.saveData || /2g/.test(conn.effectiveType || ''))) return;
   new THREE.TextureLoader().load('./assets/earth_day_4k.webp', (t4) => {
