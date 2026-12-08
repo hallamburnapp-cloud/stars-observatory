@@ -28,7 +28,7 @@ All notable changes to STARS Observatory. Each release is archived on Zenodo wit
 - **Gold style.** The globe and the interface move from cyan to gold. The Earth is drawn with AgX tone mapping, which keeps the Blue Marble's natural colours, under a thin atmosphere that is blue by day and warm where the sun grazes it. Satellites are finer dots without a halo, so dense shells no longer white out, and phones with enough memory now get the 4K Earth texture. Object types: payloads gold, rocket bodies ice, debris coral. The overlay palettes were re-chosen with a palette validator (OKLab ΔE, with protanopia and deuteranopia simulated after Machado et al. 2009) for separation on the globe, where any two dots can sit side by side:
   - **Attributed State:** every pair ΔE ≥ 13 for normal vision and ≥ 7 for colour-blind vision, "Other States" included. Before: 5.4 and 3.6; China's amber and ESA's yellow were almost identical.
   - **Constellation:** ≥ 13 and ≥ 7. Before: 10.6 and 4.0.
-  - **Registration:** matched UN record ice, no matching UN record coral, ≥ 26 and ≥ 17. Before: green and red, 5.8 apart for deuteranopes. The Registration Lag chart uses the same two colours.
+  - **Registration:** matched UN record ice, no matching UN record coral, ≥ 26 and ≥ 17. Before: green and red, 5.8 apart for deuteranopes. The Registration Lag chart and the object card's registration badge use the same colours.
   - **Interface:** the accent is gold. In the decision-tempo strip the orbital clock is ice, beside the machine clock in amber and the diplomatic clock in coral: ≥ 17 and ≥ 15 (before: 17.5 and 12.2).
   - **Picking unchanged:** it uses projected positions and its own radius, not the drawn size of a dot.
 

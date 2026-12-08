@@ -474,7 +474,7 @@ function initThree() {
 
   // selection marker ring
   const ringGeo = new THREE.RingGeometry(0.25, 0.32, 32);
-  const ringMat = new THREE.MeshBasicMaterial({ color: 0xeece83, side: THREE.DoubleSide, transparent: true, opacity: 0.9 });
+  const ringMat = new THREE.MeshBasicMaterial({ color: 0xeece83, side: THREE.DoubleSide, transparent: true, opacity: 0.9, toneMapped: false });
   selMarker = new THREE.Mesh(ringGeo, ringMat);
   selMarker.visible = false;
   scene.add(selMarker);
@@ -1033,7 +1033,7 @@ function drawSelOrbit(track) {
   if (valid < 2) return;
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(p.slice(0, valid * 3), 3));
-  const m = new THREE.LineBasicMaterial({ color: 0xeece83, transparent: true, opacity: 0.55 });
+  const m = new THREE.LineBasicMaterial({ color: 0xeece83, transparent: true, opacity: 0.55, toneMapped: false });
   selOrbitLine = new THREE.Line(g, m);
   scene.add(selOrbitLine);
 }

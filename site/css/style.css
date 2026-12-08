@@ -180,7 +180,7 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
 .drow .v { color: var(--txt); text-align: right; }
 .drow .v.live { color: var(--accent); }
 .badge { display: inline-block; font-family: var(--mono); font-size: 9px; padding: 1px 5px; border-radius: 2px; letter-spacing: 0.04em; }
-.badge.reg { background: rgba(85,209,139,0.16); color: var(--accent-green); }
+.badge.reg { background: rgba(134,182,246,0.16); color: var(--accent-cool); }
 .badge.unreg { background: rgba(226,102,90,0.16); color: var(--accent-warn); }
 .badge.na { background: rgba(120,160,210,0.12); color: var(--txt-dim); }
 
