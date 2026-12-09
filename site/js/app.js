@@ -929,7 +929,9 @@ function pickAt(sx, sy) {
   if (onDot.length === 1) { selectObject(onDot[0].i); return; }
   if (onDot.length === 0 && (cands.length === 1 || cands[1].d - cands[0].d >= 6)) { selectObject(cands[0].i); return; }
   if (!qaForceChooser && zoomToSeparate(cands)) return;
-  showPickChooser(cands.slice(0, 40), sx, sy, cands.length);
+  // List the dots nearest the click first, so the one aimed at is among the 40 shown even
+  // where more than 40 are within reach (the depth preference above is for direct picks).
+  showPickChooser(cands.slice().sort((a, b) => a.d - b.d).slice(0, 40), sx, sy, cands.length);
 }
 
 // Several dots lie within reach of the click, too close together for it to tell which one
@@ -943,8 +945,7 @@ function pickAt(sx, sy) {
 // on a desktop, and 99.8% of taps on a phone, had another dot within the direct radius.
 // Returns false, so that the chooser lists the candidates, once the camera is already close
 // to the dot, when the dot shares its position with another object (no zoom parts them), or
-// when even a twofold zoom would carry one of the possible dots out of view (a dot drawn over
-// another far behind it).
+// when even a twofold zoom would carry one of the possible dots at the clicked depth out of view.
 const _zoomCam = new THREE.PerspectiveCamera();
 const _zv = new THREE.Vector3();
 function zoomToSeparate(cands) {
@@ -965,15 +966,28 @@ function zoomToSeparate(cands) {
     gap3 = Math.min(gap3, Math.hypot(x - P.x, y - P.y, z - P.z));
   }
   if (gap3 / SEPARATE_MIN_DIST * focal < 2) return false; // co-located: still overlapping when closest
-  // The dots the click may have meant: those within the direct radius of the click, or of the
-  // nearest dot's distance when none is that close.
+  // The dots the click may have meant: those within the direct radius of the click (or of the
+  // nearest dot's distance, when none is that close) and within `layer` of the nearest dot in
+  // space. A dot far behind or in front of it, drawn beside it only from this angle, can be
+  // kept in view only by a gentle zoom, or by none.
   const reach = Math.max(near.d, 0) + DIRECT_RADIUS;
-  const meant = cands.filter(c => c.d <= reach);
+  const meantWithin = layer => cands.filter(c => c.d <= reach &&
+    Math.hypot(pa[c.i*3] - P.x, pa[c.i*3+1] - P.y, pa[c.i*3+2] - P.z) < layer);
+  // A mouse aims within a pixel or two, so every possible dot must stay in view; when no zoom
+  // can keep them all, the chooser lists them, the one aimed at among the first rows. A finger
+  // covers so many dots in a dense spot (the thick band where a shell is seen edge-on at the
+  // Earth's edge) that a list cannot be relied on to hold the one meant: when no zoom keeps them
+  // all, keep those at about the tapped dot's depth (within three times the distance the reach
+  // spans there, about 1,500 km at the default view) and let the rest spread out as the view
+  // turns to face them. On 9 December 2026 this took taps that opened the tapped object from
+  // 0.2% (the default view, always the list) to 95% dead-on and 80-85% with 4-8 px aim error.
+  const layers = [0.2 * camDist];
+  if (IS_TOUCH) layers.push(3 * reach * camDist / focal);
   // After the move each of them must be in front of the camera, clear of the Earth and within
   // this distance of the centre of the view (clear of the panels at its edges).
   const keep = 0.35 * Math.min(r.width, r.height);
   _zoomCam.copy(camera);
-  const fits = (to) => {
+  const fits = (meant, to) => {
     _zoomCam.position.copy(to); _zoomCam.lookAt(0, 0, 0); _zoomCam.updateMatrixWorld(true);
     for (const c of meant) {
       const x = pa[c.i*3], y = pa[c.i*3+1], z = pa[c.i*3+2];
@@ -985,14 +999,17 @@ function zoomToSeparate(cands) {
     return true;
   };
   const want = Math.min(Math.max(SEPARATE_PX / Math.max(gapPx, 0.25), 2), 16);
-  for (let factor = want; factor >= 2; factor = factor > 2 ? Math.max(2, factor / 1.5) : 0) {
-    const dist = Math.max(SEPARATE_MIN_DIST, camDist / factor);
-    const to = P.clone().normalize().multiplyScalar(P.length() + dist);
-    if (!fits(to)) continue;
-    flyAnim = { from: camera.position.clone(), to, t0: performance.now(), dur: REDUCED_MOTION ? 1 : 700 };
-    dismissFirstHint();
-    showZoomHint();
-    return true;
+  for (const layer of layers) {
+    const meant = meantWithin(layer);
+    for (let factor = want; factor >= 2; factor = factor > 2 ? Math.max(2, factor / 1.5) : 0) {
+      const dist = Math.max(SEPARATE_MIN_DIST, camDist / factor);
+      const to = P.clone().normalize().multiplyScalar(P.length() + dist);
+      if (!fits(meant, to)) continue;
+      flyAnim = { from: camera.position.clone(), to, t0: performance.now(), dur: REDUCED_MOTION ? 1 : 700 };
+      dismissFirstHint();
+      showZoomHint();
+      return true;
+    }
   }
   return false;
 }
