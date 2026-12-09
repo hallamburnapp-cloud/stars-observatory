@@ -628,6 +628,16 @@ footer#foot a:hover, footer#foot .lnk:hover { color: var(--txt); border-bottom-c
   padding: 9px 12px; border-bottom: 1px solid rgba(120,160,210,0.08);
 }
 #pickChooser .sr:last-child { border-bottom: none; }
+/* Shown while a click in a dense spot zooms in (zoomToSeparate in app.js). Takes no clicks. */
+#zoomHint {
+  position: fixed; left: 50%; top: 78px; transform: translateX(-50%); z-index: 40;
+  max-width: min(92vw, 440px); padding: 8px 12px; border-radius: var(--radius);
+  border: 1px solid rgba(238,206,131,0.45); background: var(--bg-panel); color: var(--txt);
+  font-family: var(--mono); font-size: 11px; line-height: 1.45; text-align: center;
+  pointer-events: none; opacity: 0; transition: opacity 0.2s;
+}
+#zoomHint.show { opacity: 1; }
+@media (max-width: 700px) { #zoomHint { top: 182px; } }
 #pickChooser .sr:hover, #pickChooser .sr:focus { background: rgba(238,206,131,0.1); }
 #pickChooser .sr-name { font-size: 12px; color: var(--txt); font-weight: 500; }
 #pickChooser .sr-meta { font-family: var(--mono); font-size: 10px; color: var(--txt-dim); }

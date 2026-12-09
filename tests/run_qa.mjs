@@ -261,6 +261,13 @@ console.log('');
 check(failedPicks.length === 0, `every rendered object is pickable with a matching detail card (${direct + chooserCount}/${idxs.length})`,
   failedPicks.length ? `unpickable NORAD IDs: ${failedPicks.slice(0, 25).map(f => `${f.norad}(${f.why})`).join(', ')}${failedPicks.length > 25 ? ` …and ${failedPicks.length - 25} more` : ''}` : '');
 if (chooserCount > 0) console.log(`  (${chooserCount} sweep picks resolved via the chooser)`);
+// A click on two objects drawn within 4 px of each other at a distant view zooms in on them,
+// after which each opens its own card (zoomToSeparate).
+let zoom = { ok: false, why: 'not-run' };
+for (let attempt = 0; attempt < 5 && !zoom.ok; attempt++) {
+  zoom = await page.evaluate((s) => __QA.zoomTest(s), attempt);
+}
+check(zoom.ok, `a click on two objects drawn within 4 px of each other zooms in until each opens its own card (${(zoom.before ?? 0).toFixed(1)} px apart, then ${(zoom.after ?? 0).toFixed(1)} px; ${zoom.ra || '-'} / ${zoom.rb || '-'})`, zoom.why || '');
 // Dedicated dense-cluster chooser test: click between two overlapping objects,
 // assert the chooser opens, lists them, and resolves the pick correctly.
 let chooser = { ok: false, why: 'not-run' };
@@ -387,7 +394,7 @@ async function groundTruth(pg, { touch = false, n = 10, cam = null, label = '' }
   const pool = await pg.evaluate(() => { __QA.settle(); const e = __QA.isolatedOnScreen(8);
     for (let i = e.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [e[i], e[j]] = [e[j], e[i]]; }
     return e.slice(0, 600); });
-  let tried = 0, ok = 0, worstOff = 0, shots = 0; const fails = [];
+  let tried = 0, ok = 0, worstOff = 0, shots = 0, zoomed = 0; const fails = [];
   for (const idx of pool) {
     if (tried >= n || shots >= n * 3) break;
     await pg.evaluate(() => __QA.settle());
@@ -411,7 +418,18 @@ async function groundTruth(pg, { touch = false, n = 10, cam = null, label = '' }
     tried++;
     worstOff = Math.max(worstOff, Math.hypot(g.x - s.x, g.y - s.y));
     const tap = (x, y) => touch ? pg.touchscreen.tap(x, y) : pg.mouse.click(x, y);
-    await tap(g.x, g.y); await until(pg, i => __QA.selected === i || __QA.chooserOpen(), idx, 5000);
+    await tap(g.x, g.y); await until(pg, i => __QA.selected === i || __QA.chooserOpen() || __QA.flying, idx, 5000);
+    // Several dots in reach: the view zooms in on them (zoomToSeparate). Wait for the move to
+    // end, then click the dot again where it is now drawn, as a user would.
+    let hops = 0;
+    while (hops < 4 && await pg.evaluate(() => __QA.flying)) {
+      hops++;
+      await until(pg, () => !__QA.flying, null, 5000); await pg.evaluate(() => __QA.settle()); await frames(pg, 2);
+      const s2 = await pg.evaluate(i => __QA.screenOf(i), idx);
+      if (s2.z > 1 || await pg.evaluate(i => __QA.occluded(i), idx) || !(await onScene(pg, s2.x, s2.y))) break;
+      await tap(s2.x, s2.y); await until(pg, i => __QA.selected === i || __QA.chooserOpen() || __QA.flying, idx, 5000);
+    }
+    if (hops) zoomed++;
     let sel = await pg.evaluate(() => __QA.selected);
     if (sel !== idx && await pg.evaluate(() => __QA.chooserOpen())) {
       const row = pg.locator(`#pickChooser .sr[data-i="${idx}"]`);
@@ -427,9 +445,10 @@ async function groundTruth(pg, { touch = false, n = 10, cam = null, label = '' }
     await pg.keyboard.press('Escape').catch(() => {});
     await pg.evaluate(() => { const c = document.querySelector('#dClose'); if (c) c.click(); });
     await until(pg, () => !document.querySelector('#detail').classList.contains('show'), null, 5000);
+    if (hops) await pg.evaluate(c => { __QA.setCam(...c); __QA.settle(); }, cam || [6, 10, 36]); // back to this test's view
   }
   check(tried >= Math.ceil(n / 2) && worstOff <= 3, `${label}app projection matches the drawn pixel (worst ${worstOff.toFixed(1)}px over ${tried} dots)`);
-  check(tried >= Math.ceil(n / 2) && ok === tried, `${label}real ${touch ? 'taps' : 'clicks'} on drawn dots open that object's card (${ok}/${tried})`, fails.join(', '));
+  check(tried >= Math.ceil(n / 2) && ok === tried, `${label}real ${touch ? 'taps' : 'clicks'} on drawn dots open that object's card (${ok}/${tried}; ${zoomed} after zooming in)`, fails.join(', '));
 }
 await groundTruth(page, { n: QUICK ? 8 : 16, label: 'desktop default view: ' });
 await groundTruth(page, { n: QUICK ? 6 : 12, cam: [40, 60, 160], label: 'desktop zoomed out: ' });
