@@ -867,8 +867,9 @@ const _pv = new THREE.Vector3();
 // True when the scene point (x,y,z) is hidden behind the Earth's disc from the
 // current camera position — such points are excluded from picking so a click
 // always lands on the dot the viewer can actually see.
-function earthOccluded(x, y, z) {
-  const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
+function earthOccluded(x, y, z, from) {
+  const cam = from || camera.position;
+  const cx = cam.x, cy = cam.y, cz = cam.z;
   const dx = x - cx, dy = y - cy, dz = z - cz;
   const L2 = dx * dx + dy * dy + dz * dz;
   if (L2 === 0) return false;
@@ -933,12 +934,19 @@ function pickAt(sx, sy) {
 
 // Several dots lie within reach of the click, too close together for it to tell which one
 // was meant. Rather than guess, or list them while they still look like one, fly the camera
-// in along the radial of the dot nearest the click (so that dot ends up centred) until it and
-// its nearest neighbour lie SEPARATE_PX apart; the next click then opens the exact object.
+// in along the radial of the dot nearest the click (so that dot ends up centred), aiming for
+// that dot and its nearest neighbour to lie SEPARATE_PX apart; the next click then opens the
+// exact object. Every dot the click may have meant (within the direct radius of it) must stay
+// in the middle of the view after the move, so a zoom never carries the intended dot away;
+// a steep zoom is reduced until they do, and a dense spot may take a second click.
 // At the default view this is most clicks: on 9 December 2026, 95.8% of clicks dead-on a dot
 // on a desktop, and 99.8% of taps on a phone, had another dot within the direct radius.
 // Returns false, so that the chooser lists the candidates, once the camera is already close
-// to the dot, or when the dot shares its position with another object (no zoom parts them).
+// to the dot, when the dot shares its position with another object (no zoom parts them), or
+// when even a twofold zoom would carry one of the possible dots out of view (a dot drawn over
+// another far behind it).
+const _zoomCam = new THREE.PerspectiveCamera();
+const _zv = new THREE.Vector3();
 function zoomToSeparate(cands) {
   const pa = posAttr.array, r = viewRect();
   const near = cands.reduce((a, b) => (b.d < a.d ? b : a));
@@ -957,16 +965,36 @@ function zoomToSeparate(cands) {
     gap3 = Math.min(gap3, Math.hypot(x - P.x, y - P.y, z - P.z));
   }
   if (gap3 / SEPARATE_MIN_DIST * focal < 2) return false; // co-located: still overlapping when closest
-  const factor = Math.min(Math.max(SEPARATE_PX / Math.max(gapPx, 0.25), 2), 16);
-  const dist = Math.max(SEPARATE_MIN_DIST, camDist / factor);
-  flyAnim = {
-    from: camera.position.clone(),
-    to: P.clone().normalize().multiplyScalar(P.length() + dist),
-    t0: performance.now(), dur: REDUCED_MOTION ? 1 : 700
+  // The dots the click may have meant: those within the direct radius of the click, or of the
+  // nearest dot's distance when none is that close.
+  const reach = Math.max(near.d, 0) + DIRECT_RADIUS;
+  const meant = cands.filter(c => c.d <= reach);
+  // After the move each of them must be in front of the camera, clear of the Earth and within
+  // this distance of the centre of the view (clear of the panels at its edges).
+  const keep = 0.35 * Math.min(r.width, r.height);
+  _zoomCam.copy(camera);
+  const fits = (to) => {
+    _zoomCam.position.copy(to); _zoomCam.lookAt(0, 0, 0); _zoomCam.updateMatrixWorld(true);
+    for (const c of meant) {
+      const x = pa[c.i*3], y = pa[c.i*3+1], z = pa[c.i*3+2];
+      if (earthOccluded(x, y, z, to)) return false;
+      _zv.set(x, y, z).project(_zoomCam);
+      if (_zv.z > 1) return false;
+      if (Math.hypot(_zv.x * r.width / 2, _zv.y * r.height / 2) > keep) return false;
+    }
+    return true;
   };
-  dismissFirstHint();
-  showZoomHint();
-  return true;
+  const want = Math.min(Math.max(SEPARATE_PX / Math.max(gapPx, 0.25), 2), 16);
+  for (let factor = want; factor >= 2; factor = factor > 2 ? Math.max(2, factor / 1.5) : 0) {
+    const dist = Math.max(SEPARATE_MIN_DIST, camDist / factor);
+    const to = P.clone().normalize().multiplyScalar(P.length() + dist);
+    if (!fits(to)) continue;
+    flyAnim = { from: camera.position.clone(), to, t0: performance.now(), dur: REDUCED_MOTION ? 1 : 700 };
+    dismissFirstHint();
+    showZoomHint();
+    return true;
+  }
+  return false;
 }
 
 // A short note while the view zooms in, so the move is not a surprise. It takes no clicks.
