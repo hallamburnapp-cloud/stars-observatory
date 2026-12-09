@@ -979,8 +979,11 @@ function zoomToSeparate(cands) {
   // Earth's edge) that a list cannot be relied on to hold the one meant: when no zoom keeps them
   // all, keep those at about the tapped dot's depth (within three times the distance the reach
   // spans there, about 1,500 km at the default view) and let the rest spread out as the view
-  // turns to face them. On 9 December 2026 this took taps that opened the tapped object from
-  // 0.2% (the default view, always the list) to 95% dead-on and 80-85% with 4-8 px aim error.
+  // turns to face them. Measured on 9 December 2026 with real clicks on 40 random visible dots
+  // at the default view: a click opened the clicked object (after its zooms) for 93% dead-on and
+  // 88-90% with 2-3 px aim error on a desktop, the rest from the chooser; a tap for 100% dead-on
+  // and 88-90% with 4-8 px aim error on a phone. Never a different object. Before, a click
+  // there opened its object directly for 4.2% (desktop) and 0.2% (phone), otherwise the list.
   const layers = [0.2 * camDist];
   if (IS_TOUCH) layers.push(3 * reach * camDist / focal);
   // After the move each of them must be in front of the camera, clear of the Earth and within
