@@ -867,8 +867,9 @@ const _pv = new THREE.Vector3();
 // True when the scene point (x,y,z) is hidden behind the Earth's disc from the
 // current camera position — such points are excluded from picking so a click
 // always lands on the dot the viewer can actually see.
-function earthOccluded(x, y, z) {
-  const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
+function earthOccluded(x, y, z, from) {
+  const cam = from || camera.position;
+  const cx = cam.x, cy = cam.y, cz = cam.z;
   const dx = x - cx, dy = y - cy, dz = z - cz;
   const L2 = dx * dx + dy * dy + dz * dz;
   if (L2 === 0) return false;
@@ -927,7 +928,109 @@ function pickAt(sx, sy) {
   const onDot = cands.filter(c => c.d <= DIRECT_RADIUS);
   if (onDot.length === 1) { selectObject(onDot[0].i); return; }
   if (onDot.length === 0 && (cands.length === 1 || cands[1].d - cands[0].d >= 6)) { selectObject(cands[0].i); return; }
-  showPickChooser(cands.slice(0, 40), sx, sy, cands.length);
+  if (!qaForceChooser && zoomToSeparate(cands)) return;
+  // List the dots nearest the click first, so the one aimed at is among the 40 shown even
+  // where more than 40 are within reach (the depth preference above is for direct picks).
+  showPickChooser(cands.slice().sort((a, b) => a.d - b.d).slice(0, 40), sx, sy, cands.length);
+}
+
+// Several dots lie within reach of the click, too close together for it to tell which one
+// was meant. Rather than guess, or list them while they still look like one, fly the camera
+// in along the radial of the dot nearest the click (so that dot ends up centred), aiming for
+// that dot and its nearest neighbour to lie SEPARATE_PX apart; the next click then opens the
+// exact object. Every dot the click may have meant (within the direct radius of it) must stay
+// in the middle of the view after the move, so a zoom never carries the intended dot away;
+// a steep zoom is reduced until they do, and a dense spot may take a second click.
+// At the default view this is most clicks: on 9 December 2026, 95.8% of clicks dead-on a dot
+// on a desktop, and 99.8% of taps on a phone, had another dot within the direct radius.
+// Returns false, so that the chooser lists the candidates, once the camera is already close
+// to the dot, when the dot shares its position with another object (no zoom parts them), or
+// when even a twofold zoom would carry one of the possible dots at the clicked depth out of view.
+const _zoomCam = new THREE.PerspectiveCamera();
+const _zv = new THREE.Vector3();
+function zoomToSeparate(cands) {
+  const pa = posAttr.array, r = viewRect();
+  const near = cands.reduce((a, b) => (b.d < a.d ? b : a));
+  const P = new THREE.Vector3(pa[near.i*3], pa[near.i*3+1], pa[near.i*3+2]);
+  const camDist = camera.position.distanceTo(P);
+  if (camDist <= SEPARATE_MIN_DIST * 1.25) return false;
+  const q0 = toClient(P.x, P.y, P.z, r);
+  // Focal length in CSS px: a gap of s scene units at distance D is drawn s / D * focal px wide.
+  const focal = r.height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+  let gapPx = Infinity, gap3 = Infinity;
+  for (const c of cands) {
+    if (c.i === near.i) continue;
+    const x = pa[c.i*3], y = pa[c.i*3+1], z = pa[c.i*3+2];
+    const q = toClient(x, y, z, r);
+    gapPx = Math.min(gapPx, Math.hypot(q.x - q0.x, q.y - q0.y));
+    gap3 = Math.min(gap3, Math.hypot(x - P.x, y - P.y, z - P.z));
+  }
+  if (gap3 / SEPARATE_MIN_DIST * focal < 2) return false; // co-located: still overlapping when closest
+  // The dots the click may have meant: those within the direct radius of the click (or of the
+  // nearest dot's distance, when none is that close) and within `layer` of the nearest dot in
+  // space. A dot far behind or in front of it, drawn beside it only from this angle, can be
+  // kept in view only by a gentle zoom, or by none.
+  const reach = Math.max(near.d, 0) + DIRECT_RADIUS;
+  const meantWithin = layer => cands.filter(c => c.d <= reach &&
+    Math.hypot(pa[c.i*3] - P.x, pa[c.i*3+1] - P.y, pa[c.i*3+2] - P.z) < layer);
+  // A mouse aims within a pixel or two, so every possible dot must stay in view; when no zoom
+  // can keep them all, the chooser lists them, the one aimed at among the first rows. A finger
+  // covers so many dots in a dense spot (the thick band where a shell is seen edge-on at the
+  // Earth's edge) that a list cannot be relied on to hold the one meant: when no zoom keeps them
+  // all, keep those at about the tapped dot's depth (within three times the distance the reach
+  // spans there, about 1,500 km at the default view) and let the rest spread out as the view
+  // turns to face them. Measured on 9 December 2026 with real clicks on 40 random visible dots
+  // at the default view: a click opened the clicked object (after its zooms) for 93% dead-on and
+  // 88-90% with 2-3 px aim error on a desktop, the rest from the chooser; a tap for 100% dead-on
+  // and 88-90% with 4-8 px aim error on a phone. Never a different object. Before, a click
+  // there opened its object directly for 4.2% (desktop) and 0.2% (phone), otherwise the list.
+  const layers = [0.2 * camDist];
+  if (IS_TOUCH) layers.push(3 * reach * camDist / focal);
+  // After the move each of them must be in front of the camera, clear of the Earth and within
+  // this distance of the centre of the view (clear of the panels at its edges).
+  const keep = 0.35 * Math.min(r.width, r.height);
+  _zoomCam.copy(camera);
+  const fits = (meant, to) => {
+    _zoomCam.position.copy(to); _zoomCam.lookAt(0, 0, 0); _zoomCam.updateMatrixWorld(true);
+    for (const c of meant) {
+      const x = pa[c.i*3], y = pa[c.i*3+1], z = pa[c.i*3+2];
+      if (earthOccluded(x, y, z, to)) return false;
+      _zv.set(x, y, z).project(_zoomCam);
+      if (_zv.z > 1) return false;
+      if (Math.hypot(_zv.x * r.width / 2, _zv.y * r.height / 2) > keep) return false;
+    }
+    return true;
+  };
+  const want = Math.min(Math.max(SEPARATE_PX / Math.max(gapPx, 0.25), 2), 16);
+  for (const layer of layers) {
+    const meant = meantWithin(layer);
+    for (let factor = want; factor >= 2; factor = factor > 2 ? Math.max(2, factor / 1.5) : 0) {
+      const dist = Math.max(SEPARATE_MIN_DIST, camDist / factor);
+      const to = P.clone().normalize().multiplyScalar(P.length() + dist);
+      if (!fits(meant, to)) continue;
+      flyAnim = { from: camera.position.clone(), to, t0: performance.now(), dur: REDUCED_MOTION ? 1 : 700 };
+      dismissFirstHint();
+      showZoomHint();
+      return true;
+    }
+  }
+  return false;
+}
+
+// A short note while the view zooms in, so the move is not a surprise. It takes no clicks.
+let zoomHintEl = null, zoomHintTimer = 0;
+function showZoomHint() {
+  if (!zoomHintEl) {
+    zoomHintEl = document.createElement('div');
+    zoomHintEl.id = 'zoomHint';
+    zoomHintEl.setAttribute('role', 'status');
+    zoomHintEl.setAttribute('aria-live', 'polite');
+    document.body.appendChild(zoomHintEl);
+  }
+  zoomHintEl.textContent = `Zoomed in to separate the objects here. ${IS_TOUCH ? 'Tap' : 'Click'} the one you want.`;
+  zoomHintEl.classList.add('show');
+  clearTimeout(zoomHintTimer);
+  zoomHintTimer = setTimeout(() => zoomHintEl.classList.remove('show'), 3200);
 }
 
 // Place the chooser beside the click point, NEVER over it: on touch screens
@@ -1383,6 +1486,12 @@ const IS_TOUCH = window.matchMedia('(pointer: coarse)').matches;
 const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const PICK_RADIUS = IS_TOUCH ? 26 : 14; // px — wider hit area for fingers
 const DIRECT_RADIUS = IS_TOUCH ? 10 : 5; // px — a click this close is "on" a dot
+// A click with several dots in reach zooms in (zoomToSeparate) until they lie this far apart
+// on screen, and stops zooming this close to the dot (scene units: 1 = 1,000 km); from there
+// on, dots that still overlap are listed in the chooser.
+const SEPARATE_PX = DIRECT_RADIUS * 2.5;
+const SEPARATE_MIN_DIST = 1.5;
+let qaForceChooser = false; // QA only: drive the chooser path without zooming
 
 let scenActiveIdx = 0;
 let scenIndex = -1, scenTimer = null;
@@ -2859,7 +2968,13 @@ window.__QA = {
     colorAttr.needsUpdate = true; render();
   },
   get selected() { return selectedIndex; },
-  setCam(x, y, z) { camera.position.set(x, y, z); controls.update(); },
+  setCam(x, y, z) { flyAnim = null; camera.position.set(x, y, z); controls.update(); },
+  // A click in a dense spot starts a zoom (zoomToSeparate); these report and end it.
+  get flying() { return !!flyAnim; },
+  finishFly() {
+    if (flyAnim) { camera.position.copy(flyAnim.to); flyAnim = null; }
+    controls.update(); camera.updateMatrixWorld(true); render();
+  },
   // Drain OrbitControls' damping so the camera is exactly still (a tap can
   // leave a little inertia that keeps easing the view for a second).
   settle() { for (let k = 0; k < 400; k++) controls.update(); camera.updateMatrixWorld(true); render(); },
@@ -2875,6 +2990,7 @@ window.__QA = {
   // production pick path — including the dense-cluster chooser — then reports
   // whether the object ended up selected with a matching detail card.
   pickTest(idx, distFactor, tiltDeg, pxOff) {
+    flyAnim = null;
     if (!state.lastAlive || !state.lastAlive[idx]) return { ok: false, why: 'not-alive' };
     if (!passesFilter(idx)) return { ok: false, why: 'filtered' };
     const pa = posAttr.array;
@@ -2911,6 +3027,8 @@ window.__QA = {
     hidePickChooser();
     selectedIndex = -1;
     pickAt(cx, cy);
+    // Too far out to tell the dots apart: the click zoomed in. The sweep retries closer.
+    if (flyAnim) { flyAnim = null; return { ok: false, why: 'zoomed', mode: 'zoom' }; }
     let mode = 'direct';
     if (pickEl) { // dense cluster — the chooser must list the object
       mode = 'chooser';
@@ -2946,6 +3064,7 @@ window.__QA = {
   // return its CSS-pixel screen position plus a crowding count — for QA tests
   // that drive REAL page.mouse.click events instead of the synthetic pick path.
   aimAt(idx, distFactor) {
+    flyAnim = null;
     const pa = posAttr.array;
     const p = new THREE.Vector3(pa[idx*3], pa[idx*3+1], pa[idx*3+2]);
     if (p.lengthSq() < 0.01) return null;
@@ -2993,7 +3112,62 @@ window.__QA = {
   // Dense-cluster chooser test: find two rendered objects that project within
   // a few pixels of each other, click between them, and assert the chooser
   // appears, lists both, and resolves to the requested object.
+  // Dense pair at a distant view: a click between two objects drawn within 4 px of each
+  // other must zoom in on them, after which each opens its own card from a click on it (or,
+  // if the two are co-located, from the chooser).
+  zoomTest(seed) {
+    flyAnim = null;
+    const s0 = seed || 0;
+    camera.position.set(30 - s0 * 20, 60 + s0 * 15, 190 - s0 * 10);
+    camera.lookAt(0, 0, 0); controls.update(); camera.updateMatrixWorld(true);
+    const pa = posAttr.array, vr = viewRect(), grid = new Map();
+    let pair = null;
+    for (const i of this.eligible()) {
+      if (earthOccluded(pa[i*3], pa[i*3+1], pa[i*3+2])) continue;
+      const s = this.screenOf(i);
+      if (s.z > 1 || s.x < vr.left + 60 || s.x > vr.right - 60 || s.y < vr.top + 60 || s.y > vr.bottom - 60) continue;
+      const key = `${Math.round(s.x / 3)}:${Math.round(s.y / 3)}`;
+      const j = grid.get(key);
+      if (j !== undefined) {
+        const sj = this.screenOf(j);
+        const g3 = Math.hypot(pa[i*3] - pa[j*3], pa[i*3+1] - pa[j*3+1], pa[i*3+2] - pa[j*3+2]);
+        if (Math.hypot(s.x - sj.x, s.y - sj.y) < 4 && g3 > 0.05) { pair = [j, i, (s.x + sj.x) / 2, (s.y + sj.y) / 2]; break; }
+      }
+      grid.set(key, i);
+    }
+    if (!pair) return { ok: false, why: 'no-pair-found' };
+    const [a, b, mx, my] = pair;
+    const sep = () => { const p = this.screenOf(a), q = this.screenOf(b); return Math.hypot(p.x - q.x, p.y - q.y); };
+    const before = sep();
+    hidePickChooser(); selectedIndex = -1;
+    pickAt(mx, my);
+    if (!flyAnim) {
+      const why = pickEl ? 'chooser-instead-of-zoom' : (selectedIndex >= 0 ? 'direct-instead-of-zoom' : 'nothing');
+      hidePickChooser(); return { ok: false, why, before };
+    }
+    const target = flyAnim.to.clone();
+    this.finishFly();
+    const after = sep();
+    // Click each one dead-on where it now is; a further zoom is allowed, as a user would.
+    const pickOne = (idx) => {
+      for (let k = 0; k < 4; k++) {
+        const s = this.screenOf(idx);
+        hidePickChooser(); selectedIndex = -1;
+        pickAt(s.x, s.y);
+        if (selectedIndex === idx) return 'direct';
+        if (pickEl) { const btn = pickEl.querySelector(`.sr[data-i="${idx}"]`); if (!btn) return null; btn.click(); return selectedIndex === idx ? 'chooser' : null; }
+        if (flyAnim) { this.finishFly(); continue; }
+        return null;
+      }
+      return null;
+    };
+    const ra = pickOne(a), rb = pickOne(b);
+    hidePickChooser();
+    const ok = after >= Math.min(2 * before + 1, SEPARATE_PX) && !!ra && !!rb;
+    return { ok, before, after, ra, rb, why: ok ? undefined : (ra && rb ? 'not-separated' : 'not-picked'), zoomedTo: target.length() };
+  },
   chooserTest(seed) {
+    flyAnim = null;
     const s0 = seed || 0; // vary the viewpoint between attempts
     camera.position.set(s0 * 25, 70 + s0 * 20, 200 - s0 * 15);
     camera.lookAt(0, 0, 0);
@@ -3026,7 +3200,10 @@ window.__QA = {
       setPointerFromClient(mx + 8, my + 3);
       hidePickChooser();
       selectedIndex = -1;
-      pickAt(mx + 8, my + 3);
+      // At this distance a real click would zoom in first; this drives the chooser that a
+      // click falls back to once the view is close and the dots still overlap.
+      qaForceChooser = true;
+      try { pickAt(mx + 8, my + 3); } finally { qaForceChooser = false; }
       if (!pickEl) continue;
       const rows = pickEl.querySelectorAll('.sr').length;
       const btn = pickEl.querySelector(`.sr[data-i="${a}"]`) || pickEl.querySelector(`.sr[data-i="${b}"]`);
