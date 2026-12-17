@@ -3027,8 +3027,25 @@ window.__QA = {
     hidePickChooser();
     selectedIndex = -1;
     pickAt(cx, cy);
-    // Too far out to tell the dots apart: the click zoomed in. The sweep retries closer.
-    if (flyAnim) { flyAnim = null; return { ok: false, why: 'zoomed', mode: 'zoom' }; }
+    // Too far out to tell the dots apart: the click zoomed in to separate them. A person then
+    // clicks the object again, so the test does too, on the object itself, through up to four
+    // zooms (the real-click check below follows zooms the same way). Until 17 December 2026 a
+    // zoom ended the attempt, so the sweep failed an object that overlapped its neighbours in
+    // every view it tries, although one more click reaches it: MMS 1 and 2, two of four
+    // spacecraft flying tens of km apart more than 100,000 km out.
+    let hops = 0;
+    for (; flyAnim && hops < 4; hops++) {
+      this.finishFly();
+      const z = this.screenOf(idx);
+      if (!(z.x >= vr.left + 2 && z.x <= vr.right - 2 && z.y >= vr.top + 2 && z.y <= vr.bottom - 2) || z.z > 1) {
+        return { ok: false, why: 'zoomed-offscreen', mode: 'zoom', hops: hops + 1 };
+      }
+      setPointerFromClient(z.x, z.y);
+      hidePickChooser();
+      selectedIndex = -1;
+      pickAt(z.x, z.y);
+    }
+    if (flyAnim) { flyAnim = null; return { ok: false, why: 'zoomed', mode: 'zoom', hops }; }
     let mode = 'direct';
     if (pickEl) { // dense cluster — the chooser must list the object
       mode = 'chooser';
@@ -3036,15 +3053,15 @@ window.__QA = {
       if (!b) {
         const listed = pickEl.querySelectorAll('.sr').length;
         hidePickChooser();
-        return { ok: false, why: 'chooser-missing', listed };
+        return { ok: false, why: 'chooser-missing', listed, hops };
       }
       b.click();
     }
-    if (selectedIndex !== idx) return { ok: false, why: 'wrong-selection', mode, got: selectedIndex };
+    if (selectedIndex !== idx) return { ok: false, why: 'wrong-selection', mode, got: selectedIndex, hops };
     const cardNorad = ($('#dRows') && $('#dRows').textContent.includes(String(state.norad[idx])));
     const cardName = ($('#dName') && $('#dName').textContent.trim().length > 0);
     const shown = $('#detail') && $('#detail').classList.contains('show');
-    return { ok: !!(cardNorad && cardName && shown), mode,
+    return { ok: !!(cardNorad && cardName && shown), mode, hops,
              why: (cardNorad && cardName && shown) ? undefined : 'card-mismatch' };
   },
   // Indices that are rendered right now (alive, unfiltered, positioned) — the

@@ -226,7 +226,7 @@ console.log('[4] Pickability sweep');
 const eligible = await page.evaluate(() => __QA.eligible());
 const idxs = QUICK ? eligible.filter((_, k) => k % Math.ceil(eligible.length / 500) === 0) : eligible;
 console.log(`  rendered objects: ${eligible.length}${QUICK ? `, sampling ${idxs.length}` : ''}`);
-let chooserCount = 0, direct = 0;
+let chooserCount = 0, direct = 0, afterZoom = 0;
 const failedPicks = [];
 const BATCH = 1500;
 for (let off = 0; off < idxs.length; off += BATCH) {
@@ -236,6 +236,8 @@ for (let off = 0; off < idxs.length; off += BATCH) {
     // exactly in front of the target from one angle but not another — exactly
     // what a human does by rotating the globe.
     // low df = zoomed close; non-zero off = click a few px away (chooser path).
+    // A click that zooms in to separate overlapping dots is followed by a click on the
+    // object itself, as a person would make (pickTest follows up to four zooms).
     // Offset attempts vary direction and angle because a third object can sit
     // on any single offset point — some catalog entries are EXACT duplicates
     // (two NORAD ids propagating to the same position), reachable only via
@@ -247,12 +249,12 @@ for (let off = 0; off < idxs.length; off += BATCH) {
     for (const i of list) {
       let r;
       for (const [df, tilt, off] of ATTEMPTS) { r = __QA.pickTest(i, df, tilt, off); if (r.ok) break; }
-      out.push({ i, ok: r.ok, mode: r.mode, why: r.why, norad: __QA.norad(i) });
+      out.push({ i, ok: r.ok, mode: r.mode, why: r.why, hops: r.hops || 0, norad: __QA.norad(i) });
     }
     return out;
   }, batch);
   for (const r of res) {
-    if (r.ok) { if (r.mode === 'chooser') chooserCount++; else direct++; }
+    if (r.ok) { if (r.mode === 'chooser') chooserCount++; else direct++; if (r.hops) afterZoom++; }
     else failedPicks.push(r);
   }
   process.stdout.write(`  …${Math.min(off + BATCH, idxs.length)}/${idxs.length} (direct ${direct}, chooser ${chooserCount}, failed ${failedPicks.length})\r`);
@@ -261,6 +263,7 @@ console.log('');
 check(failedPicks.length === 0, `every rendered object is pickable with a matching detail card (${direct + chooserCount}/${idxs.length})`,
   failedPicks.length ? `unpickable NORAD IDs: ${failedPicks.slice(0, 25).map(f => `${f.norad}(${f.why})`).join(', ')}${failedPicks.length > 25 ? ` …and ${failedPicks.length - 25} more` : ''}` : '');
 if (chooserCount > 0) console.log(`  (${chooserCount} sweep picks resolved via the chooser)`);
+if (afterZoom > 0) console.log(`  (${afterZoom} sweep picks opened after the click zoomed in)`);
 // A click on two objects drawn within 4 px of each other at a distant view zooms in on them,
 // after which each opens its own card (zoomToSeparate).
 let zoom = { ok: false, why: 'not-run' };
