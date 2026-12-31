@@ -65,7 +65,7 @@ const state = {
   constLabel: null,
   // render
   colorMode: 'type',
-  filters: { state: '', type: '', const: '', reg: '', regime: '' },
+  filters: { q: '', state: '', type: '', const: '', reg: '', regime: '' },
   // time
   simTime: Date.now(), speed: 1, playing: true, realAnchor: Date.now(), simAnchor: Date.now(),
   // buffers from worker
@@ -162,6 +162,7 @@ async function loadData() {
     // intl designator from TLE line 1 cols 10-17
     state.intl[i] = parseIntlDes(tle1[i]);
   }
+  buildSearchIndex(sats.constellations);
   state.tle2 = tle2; // fixed-column copies (alpha5) for inclination / mean-motion reads
   setLoad('Parsing element sets…', 30);
   fillStats();
@@ -624,6 +625,7 @@ function constKey(label) {
 
 function passesFilter(i) {
   const f = state.filters;
+  if (f.q && searchScore(i, textFilter.q, textFilter.num) < 0) return false;
   if (f.state && state.ownerCode[i] !== f.state) return false;
   if (f.type && state.objType[i] !== f.type) return false;
   if (f.const !== '') {
@@ -2605,28 +2607,91 @@ function refreshFilters() {
 // ============================================================
 // Catalogue search
 // ============================================================
-function searchCatalogue(q) {
-  q = q.trim().toLowerCase();
-  if (q.length < 2) return [];
-  const out = [];
-  const isNum = /^\d+$/.test(q);
-  for (let i = 0; i < state.N; i++) {
-    let score = -1;
-    const nm = state.name[i].toLowerCase();
-    if (isNum) {
-      const nid = String(state.norad[i]);
-      if (nid === q) score = 0;
-      else if (nid.startsWith(q)) score = 1;
-    } else {
-      if (nm.startsWith(q)) score = 0;
-      else if (nm.includes(q)) score = 2;
-      else if (state.intl[i] && state.intl[i].toLowerCase().includes(q)) score = 1;
-    }
-    if (score >= 0) out.push([score, i]);
-    if (out.length > 400) break;
+// A search matches an object's name, NORAD number and international designator, and the name
+// and operator of its constellation as the snapshot labels it: "Starlink (SpaceX, US)" is found
+// by "starlink" or "spacex", not by the country, which the State filter covers. The catalogue
+// has no operator field, so a company is found where its name is part of the object names
+// (ICEYE-X…) or of a constellation label.
+let constSearchText = [];
+function buildSearchIndex(labels) {
+  state.nameLC = state.name.map(s => String(s).toLowerCase());
+  state.intlLC = state.intl.map(s => (s && s !== '—' ? s.toLowerCase() : ''));
+  constSearchText = (labels || []).map(l => {
+    const m = /^(.*?)\s*\((.*)\)\s*$/.exec(l || '');
+    return (m ? [m[1], ...m[2].split(',').slice(0, -1)] : [l || '']).join(' ').trim().toLowerCase();
+  });
+}
+// -1 for no match, else the object's rank in the list (lower first): as before, with
+// constellation matches last.
+function searchScore(i, q, isNum) {
+  if (isNum) {
+    const nid = String(state.norad[i]);
+    return nid === q ? 0 : nid.startsWith(q) ? 1 : -1;
   }
-  out.sort((a, b) => a[0] - b[0] || state.name[a[1]].length - state.name[b[1]].length);
-  return out.slice(0, 10).map(x => x[1]);
+  const nm = state.nameLC[i];
+  if (nm.startsWith(q)) return 0;
+  if (nm.includes(q)) return 2;
+  if (state.intlLC[i].includes(q)) return 1;
+  const ct = constSearchText[state.constIdx[i]];
+  return ct && ct.includes(q) ? 3 : -1;
+}
+// Every match, best first (the list shows the first SEARCH_LIST; the count and the
+// breakdown cover them all), and the constellations whose label matched.
+const SEARCH_LIST = 50;
+function searchCatalogue(raw) {
+  const q = String(raw || '').trim().toLowerCase();
+  if (q.length < 2) return null;
+  const isNum = /^\d+$/.test(q);
+  const hits = [];
+  for (let i = 0; i < state.N; i++) { const s = searchScore(i, q, isNum); if (s >= 0) hits.push([s, i]); }
+  hits.sort((a, b) => a[0] - b[0] || state.name[a[1]].length - state.name[b[1]].length);
+  const labels = (state.data && state.data.constellations) || [];
+  const consts = isNum ? [] : labels.filter((l, k) => l && constSearchText[k] && constSearchText[k].includes(q));
+  return { total: hits.length, all: hits.map(h => h[1]), consts };
+}
+// How many objects match, by object type and by attributed State / owner.
+const TYPE_NOUN = { 'PAY': ['payload', 'payloads'], 'R/B': ['rocket body', 'rocket bodies'], 'DEB': ['debris', 'debris'], 'UNK': ['unknown type', 'unknown type'] };
+function searchSummaryHTML(res, raw) {
+  const fmt = n => n.toLocaleString('en-GB');
+  const qd = escapeHTML(String(raw).trim());
+  if (!res.total) return `<div class="sr-sum"><div class="sr-count">No object in this snapshot matches “${qd}”</div></div>`;
+  const byType = {}, byOwner = new Map();
+  for (const i of res.all) {
+    byType[state.objType[i]] = (byType[state.objType[i]] || 0) + 1;
+    const o = state.ownerName[i] || state.ownerCode[i] || 'Unknown';
+    byOwner.set(o, (byOwner.get(o) || 0) + 1);
+  }
+  const types = Object.keys(TYPE_NOUN).filter(t => byType[t]).map(t => `${fmt(byType[t])} ${TYPE_NOUN[t][byType[t] === 1 ? 0 : 1]}`);
+  const owners = [...byOwner].sort((a, b) => b[1] - a[1]);
+  const top = owners.slice(0, 4).map(([o, n]) => `${escapeHTML(o)} ${fmt(n)}`);
+  const rest = owners.slice(4).reduce((s, x) => s + x[1], 0);
+  if (rest) top.push(`others ${fmt(rest)}`);
+  const n = res.total;
+  const shown = !!state.filters.q && state.filters.q.toLowerCase() === String(raw).trim().toLowerCase();
+  const btn = shown ? 'Shown on the globe · clear' : n === 1 ? 'Show it on the globe' : `Show all ${fmt(n)} on the globe`;
+  return `<div class="sr-sum">
+      <div class="sr-count"><b>${fmt(n)}</b> ${n === 1 ? 'object matches' : 'objects match'} “${qd}”</div>
+      <div class="sr-break">${types.join(' · ')}</div>
+      <div class="sr-break">By attributed State / owner: ${top.join(' · ')}</div>
+      ${res.consts.length ? `<div class="sr-break">Constellation: ${res.consts.map(escapeHTML).join(' · ')}</div>` : ''}
+      <button class="sr-all${shown ? ' on' : ''}" type="button">${btn}</button>
+      ${n > SEARCH_LIST ? `<div class="sr-note">Listing the first ${SEARCH_LIST} of ${fmt(n)}</div>` : ''}
+    </div>`;
+}
+// The search as a filter: "Show all" puts exactly the matches on the globe, combined with the
+// other filters, and in the count, the address bar (?q=) and the CSV export.
+const textFilter = { q: '', num: false };
+function setTextFilter(raw, apply = true) {
+  const v = String(raw || '').trim();
+  state.filters.q = v.length >= 2 ? v : '';
+  textFilter.q = state.filters.q.toLowerCase();
+  textFilter.num = /^\d+$/.test(textFilter.q);
+  const chip = $('#qFilter');
+  if (chip) { chip.hidden = !state.filters.q; $('#qFilterText').textContent = state.filters.q ? `“${state.filters.q}”` : ''; }
+  // The search box stays gold while its search filters the globe (on a phone it is the only cue).
+  const wrap = $('#satSearch') && $('#satSearch').closest('.search');
+  if (wrap) wrap.classList.toggle('qon', !!state.filters.q);
+  if (apply) { refreshFilters(); syncURL(); }
 }
 
 function wireSearch() {
@@ -2647,21 +2712,31 @@ function wireSearch() {
     }
   });
   const run = () => {
-    const hits = searchCatalogue(inp.value);
-    if (!hits.length) { close(); return; }
-    box.innerHTML = hits.map(i => `
+    const res = searchCatalogue(inp.value);
+    if (!res) { close(); return; }
+    box.innerHTML = searchSummaryHTML(res, inp.value) + res.all.slice(0, SEARCH_LIST).map(i => `
       <button class="sr" data-i="${i}">
-        <span class="sr-name">${state.name[i]}</span>
-        <span class="sr-meta">${state.norad[i]} · ${fullType(state.objType[i])} · ${state.ownerCode[i]}</span>
+        <span class="sr-name">${escapeHTML(state.name[i])}</span>
+        <span class="sr-meta">${state.norad[i]} · ${fullType(state.objType[i])} · ${escapeHTML(state.ownerCode[i])}</span>
       </button>`).join('');
+    box.scrollTop = 0;
     box.classList.add('open');
     box.querySelectorAll('.sr').forEach(b => b.addEventListener('click', () => {
       const i = parseInt(b.dataset.i, 10);
       selectObject(i, true);
       close(); inp.blur();
     }));
+    const all = box.querySelector('.sr-all');
+    if (all) all.addEventListener('click', () => {
+      if (all.classList.contains('on')) { setTextFilter(''); inp.value = ''; } else setTextFilter(inp.value);
+      close(); inp.blur();
+    });
   };
+  const clearQ = $('#qFilterClear');
+  if (clearQ) clearQ.addEventListener('click', () => { setTextFilter(''); inp.value = ''; });
   inp.addEventListener('input', run);
+  // Back in the search box (a tap on a phone, or /), the results of the query it holds reappear.
+  inp.addEventListener('focus', () => { if (inp.value.trim().length >= 2) run(); });
   inp.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { const f = box.querySelector('.sr'); if (f) f.click(); }
     if (e.key === 'Escape') { close(); inp.blur(); }
@@ -2730,7 +2805,7 @@ function closeDrawer() { $('#drawer').classList.remove('open'); syncURL(); }
 // ============================================================
 // The address bar always describes the current view (colour mode, filters,
 // selected object), so any view can be shared or cited as-is.
-const FILTER_KEYS = ['state', 'type', 'const', 'reg', 'regime'];
+const FILTER_KEYS = ['q', 'state', 'type', 'const', 'reg', 'regime'];
 // The query as the page was opened: read by applyViewFromURL/applyPermalink,
 // which run after syncURL may already have rewritten location.search.
 const INITIAL_QUERY = new URLSearchParams(location.search);
@@ -2763,11 +2838,13 @@ function setColorMode(mode) {
   renderLegend();
   return true;
 }
-// Apply ?color= &state= &type= &const= &reg= &regime= (and ?sat=
+// Apply ?color= &q= &state= &type= &const= &reg= &regime= (and ?sat=
 // via applyPermalink). Unknown values are ignored rather than half-applied.
 function applyViewFromURL() {
   const q = INITIAL_QUERY;
   const c = q.get('color'); if (c) setColorMode(c);
+  const qv = q.get('q');
+  if (qv !== null && qv.trim().length >= 2) { setTextFilter(qv, false); const inp = $('#satSearch'); if (inp) inp.value = qv.trim(); }
   const sel = { state: '#fState', type: '#fType', const: '#fConst', reg: '#fReg' };
   for (const [k, id] of Object.entries(sel)) {
     const v = q.get(k); if (v === null) continue;

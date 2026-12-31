@@ -22,6 +22,7 @@ For researchers, every view is citable and exportable:
 
 - **Shareable views** — the address bar always encodes the current colour mode, filters and selected object (e.g. `?color=state&state=PRC&type=PAY&reg=0`, `?sat=25544`).
 - **CSV export** — download exactly the objects the current filters select, with the canonical element-set lines and the data-snapshot date.
+- **Search** — type a name, NORAD number, designator, constellation, or an operator named in a constellation label (e.g. `ICEYE`, `SpaceX`). The search says how many objects match, by object type and attributed State / owner, and "Show all" puts exactly those on the globe as a filter that combines with the others, the view link (`?q=ICEYE&state=FIN`) and the CSV export. The catalogue has no operator field, so a company is found only where its name is part of the object names or of a constellation label.
 
 This is not an operational space situational awareness system. See the in-app Provenance panel and [METHODOLOGY.md](METHODOLOGY.md) for framing, sources and limitations.
 
