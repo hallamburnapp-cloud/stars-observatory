@@ -80,7 +80,7 @@
     <div class="topbar-spacer"></div>
     <div class="search">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-      <input id="satSearch" type="text" placeholder="Search name / NORAD / designator…" autocomplete="off" spellcheck="false" aria-label="Search the catalogue"/>
+      <input id="satSearch" type="text" placeholder="Search name / constellation / NORAD…" autocomplete="off" spellcheck="false" aria-label="Search the catalogue"/>
       <kbd>/</kbd>
       <div id="searchResults" role="listbox"></div>
     </div>
@@ -105,7 +105,7 @@
       <button id="firstHintClose" aria-label="Dismiss hint">×</button>
     </div>
     <noscript><div class="noscript">STARS Observatory needs JavaScript and WebGL. Data snapshot <span data-stat="date">2026-09-28</span> · version <span data-cite="release">v1.8.0</span> · DOI <span data-cite="doi">10.5281/zenodo.22662848</span>.</div></noscript>
-    <canvas id="scene" role="img" aria-label="3D globe showing active satellites and selected debris clouds in Earth orbit. Keyboard users: press / to search the catalogue by name, NORAD number or designator."></canvas>
+    <canvas id="scene" role="img" aria-label="3D globe showing active satellites and selected debris clouds in Earth orbit. Keyboard users: press / to search the catalogue by name, constellation, NORAD number or designator."></canvas>
 
     <div id="loader">
       <div class="spinner"></div>
@@ -175,6 +175,11 @@
               <button class="chip" data-r="2">GEO</button>
               <button class="chip" data-r="3">HEO</button>
             </div>
+          </div>
+          <div class="qfilter" id="qFilter" hidden>
+            <span class="qf-lbl">Search</span>
+            <span class="qf-q" id="qFilterText"></span>
+            <button class="qf-x" id="qFilterClear" type="button" aria-label="Clear the search filter">✕</button>
           </div>
           <div class="count-badge" id="visibleCount">—</div>
           <div class="view-actions">

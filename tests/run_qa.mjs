@@ -576,6 +576,61 @@ console.log('[4d] View links, CSV export');
   check(!gone.panel && !gone.file && !gone.referenced, 'State dossier and national_law.json are absent from the release', JSON.stringify(gone));
 }
 
+// ---------- 4e. search counts and the search filter ----------
+// Expected counts come from sats.json on disk: a search matches object names and, from constellation
+// labels, the constellation and its operator ("Starlink (SpaceX, US)": "Starlink", "SpaceX"), not the
+// country. Queries of four or more letters cannot match an international designator.
+console.log('[4e] Search counts and the search filter');
+{
+  const constText = sats.constellations.map(l => {
+    const m = /^(.*?)\s*\((.*)\)\s*$/.exec(l || '');
+    return (m ? [m[1], ...m[2].split(',').slice(0, -1)] : [l || '']).join(' ').trim().toLowerCase();
+  });
+  const matches = (q, name, ci) => name.toLowerCase().includes(q.toLowerCase()) || (constText[ci] || '').includes(q.toLowerCase());
+  const expected = q => sats.sats.filter(r => matches(q, r[1], r[6])).length;
+  // A name query: the commonest leading word of four or more letters shared by 20-500 objects (e.g. ICEYE).
+  const lead = new Map();
+  for (const r of sats.sats) { const w = String(r[1]).split(/[\s\-_/.()]+/)[0]; if (/^[A-Za-z]{4,}$/.test(w)) lead.set(w, (lead.get(w) || 0) + 1); }
+  const nameQ = [...lead].filter(([, n]) => n >= 20 && n <= 500).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]?.[0];
+  // A company query: the operator named in a constellation label, e.g. "SpaceX" in "Starlink (SpaceX, US)".
+  const opLabel = sats.constellations.find(l => /\(([^,()]+),[^()]*\)$/.test(l || ''));
+  const coQ = opLabel ? /\(([^,()]+),/.exec(opLabel)[1].trim() : null;
+  await loadApp(`http://127.0.0.1:${PORT}/`);
+  const allShown = await page.evaluate(() => __QA.vis());
+  const searchFor = async q => {
+    await page.fill('#satSearch', q);
+    await until(page, q => (document.querySelector('#searchResults .sr-count')?.textContent || '').includes(q), q);
+    return page.evaluate(() => ({ n: parseInt((document.querySelector('#searchResults .sr-count b')?.textContent || '').replace(/[^0-9]/g, ''), 10),
+      rows: document.querySelectorAll('#searchResults .sr').length,
+      text: document.querySelector('#searchResults .sr-sum')?.innerText || '' }));
+  };
+  const nameR = await searchFor(nameQ), nameN = expected(nameQ);
+  const coR = coQ ? await searchFor(coQ) : null, coN = coQ ? expected(coQ) : null;
+  check(nameR.n === nameN && nameR.rows === Math.min(nameN, 50) && (!coQ || (coR.n === coN && coR.text.includes(opLabel))),
+    `search shows how many objects match a name (${nameR.n} for "${nameQ}") and a company named in a constellation label (${coR ? coR.n : 'n/a'} for "${coQ}")`,
+    JSON.stringify({ nameQ, expected: nameN, shown: nameR.n, rows: nameR.rows, coQ, coExpected: coN, coShown: coR && coR.n }));
+  await searchFor(nameQ);
+  await page.click('#searchResults .sr-all');
+  await until(page, () => /[?&]q=/.test(location.search));
+  const applied = await page.evaluate(() => ({ vis: __QA.vis(), search: location.search, chip: !document.querySelector('#qFilter').hidden }));
+  check(applied.vis === nameN && new URLSearchParams(applied.search).get('q') === nameQ && applied.chip,
+    `"Show all" puts exactly the matches on the globe and in the address bar (${applied.vis} shown, ${applied.search})`, JSON.stringify(applied));
+  const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), page.click('#vCsv')]);
+  const rows = readFileSync(await dl.path(), 'utf8').trim().split(/\r\n/).slice(1);
+  const nameIdx = 1, constIdx = 6, byLabel = new Map(sats.constellations.map((l, k) => [l, k]));
+  const strays = rows.filter(r => { const c = r.match(/("([^"]|"")*"|[^,]*)(,|$)/g).map(x => x.replace(/,$/, '').replace(/^"|"$/g, '').replace(/""/g, '"'));
+    return !matches(nameQ, c[nameIdx], byLabel.get(c[constIdx]) ?? 0); }).length;
+  check(rows.length === nameN && strays === 0 && dl.suggestedFilename() === `stars-observatory_${loadedSnapshotISO}_q-${nameQ}.csv`,
+    `CSV of a search lists exactly the matches (${rows.length} rows, ${dl.suggestedFilename()})`, `${strays} rows that do not match`);
+  await loadApp(`http://127.0.0.1:${PORT}/?q=${encodeURIComponent(nameQ)}`);
+  const linked = await page.evaluate(() => ({ vis: __QA.vis(), chip: document.querySelector('#qFilterText').textContent }));
+  await page.click('#qFilterClear');
+  await until(page, () => !/[?&]q=/.test(location.search));
+  const cleared = await page.evaluate(() => ({ vis: __QA.vis(), search: location.search, chip: document.querySelector('#qFilter').hidden }));
+  check(linked.vis === nameN && linked.chip.includes(nameQ) && cleared.vis === allShown && cleared.chip && !/[?&]q=/.test(cleared.search),
+    'a link with a search restores it, and clearing the search shows every object again', JSON.stringify({ linked, cleared, allShown }));
+}
+
 // ---------- 5. permalinks ----------
 console.log('[5] Permalinks');
 const alive = await page.evaluate(() => __QA.eligible().map(i => __QA.norad(i)));
